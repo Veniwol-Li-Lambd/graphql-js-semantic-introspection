@@ -35,6 +35,7 @@ const meta = {
   'experimental-specification-features': '',
   'defer-stream': '',
   'fragment-arguments': '',
+  'semantic-introspection': '',
   'disabling-error-propagation': '',
   '-- 4': {
     type: 'separator',

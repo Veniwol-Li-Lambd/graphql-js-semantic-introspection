@@ -101,6 +101,7 @@ export {
   DEFAULT_DEPRECATION_REASON,
   // GraphQL Types for introspection.
   introspectionTypes,
+  semanticIntrospectionTypes,
   __Schema,
   __Directive,
   __DirectiveLocation,
@@ -109,10 +110,14 @@ export {
   __InputValue,
   __EnumValue,
   __TypeKind,
+  __SearchResult,
+  __SchemaDefinition,
   // Meta-field definitions.
   SchemaMetaFieldDef,
   TypeMetaFieldDef,
   TypeNameMetaFieldDef,
+  SearchMetaFieldDef,
+  DefinitionsMetaFieldDef,
   // Predicates
   isSchema,
   isDirective,
@@ -195,6 +200,7 @@ export type {
   ThunkObjMap,
   GraphQLSchemaConfig,
   GraphQLSchemaExtensions,
+  GraphQLSchemaSearch,
   GraphQLDirectiveConfig,
   GraphQLDirectiveExtensions,
   GraphQLArgumentConfig,
@@ -571,6 +577,9 @@ export {
   findDangerousChanges,
   findSchemaChanges,
   resolveSchemaCoordinate,
+  // Searches a schema by relevance to a natural language query.
+  searchSchema,
+  getPathsToRoot,
   resolveASTSchemaCoordinate,
 } from './utilities/index.ts';
 
@@ -604,4 +613,6 @@ export type {
   SchemaChange,
   TypedQueryDocumentNode,
   ResolvedSchemaElement,
+  SchemaSearchArgs,
+  SchemaSearchResult,
 } from './utilities/index.ts';

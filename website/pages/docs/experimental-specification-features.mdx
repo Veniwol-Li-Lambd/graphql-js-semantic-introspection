@@ -65,3 +65,11 @@ fragment spreads pass values for them. GraphQL.js exposes the syntax through the
 `FragmentArgumentNode`, and execution supports the resulting values.
 
 See [Fragment Arguments](/docs/fragment-arguments).
+
+## Semantic introspection
+
+Semantic introspection adds the `__search` and `__definitions` meta fields, with
+which a client can find the parts of a schema that fit a description. Set
+`experimentalSemanticIntrospection` on a `GraphQLSchema` to enable them.
+
+See [Semantic Introspection](/docs/semantic-introspection).

@@ -1,0 +1,104 @@
+---
+title: Semantic Introspection
+sidebarTitle: Semantic Introspection
+---
+
+# Semantic Introspection
+
+import { Callout } from 'nextra/components';
+
+<Callout type="info" emoji="ℹ️">
+  This guide covers an experimental proposal. Its names and behavior can change
+  before it becomes part of the GraphQL specification.
+</Callout>
+
+A large schema does not fit in the context of a language model, and most of it
+has nothing to do with the question at hand. Semantic introspection lets an
+agent ask the server which part of the schema it needs. It is based on a
+[proposal](https://github.com/graphql/ai-wg/blob/main/rfcs/semantic-introspection.md)
+of the GraphQL AI Working Group and adds two fields to the query type:
+
+- `__search` finds definitions from a description in natural language.
+- `__definitions` looks up definitions by their schema coordinates.
+
+## Enable it
+
+Both fields are absent unless a schema turns them on.
+
+```js
+import { GraphQLSchema } from 'graphql';
+
+const schema = new GraphQLSchema({
+  query: Query,
+  experimentalSemanticIntrospection: true,
+});
+```
+
+To turn it on for a schema that already exists, copy its configuration:
+
+```js
+const searchableSchema = new GraphQLSchema({
+  ...schema.toConfig(),
+  experimentalSemanticIntrospection: true,
+});
+```
+
+## Search, then look up
+
+```graphql
+{
+  __search(query: "Find a user by their email address", first: 5) {
+    coordinate
+    pathsToRoot
+  }
+}
+```
+
+`pathsToRoot` tells the agent how to get to a result from a root field. The
+agent can then ask for the details of the coordinates it wants to use:
+
+```graphql
+{
+  __definitions(coordinates: ["Query.userByEmail", "User"]) {
+    ... on __Field {
+      name
+      args {
+        name
+      }
+    }
+    ... on __Type {
+      typeName: name
+      kind
+    }
+  }
+}
+```
+
+The alias is required. `name` is a `String!` on `__Field` and a `String` on
+`__Type`, and GraphQL does not let one response key have both types.
+
+## Use another search
+
+The built-in search ranks definitions by the words they share with the query. It
+needs no model and no network access. Provide a function to rank in another way,
+for example with embeddings, or to hide what the caller may not see:
+
+```js
+const schema = new GraphQLSchema({
+  query: Query,
+  experimentalSemanticIntrospection: async (schema, { query, first }) => {
+    const matches = await vectorStore.search(query, first);
+    return matches.map(({ coordinate, score, position }) => ({
+      coordinate,
+      score,
+      cursor: String(position),
+    }));
+  },
+});
+```
+
+## Security
+
+Whoever can use these fields can learn about the whole schema. The rules that
+restrict introspection also apply to them: `NoSchemaIntrospectionCustomRule`
+rejects both, and `MaxIntrospectionDepthRule` limits how deep they can go.

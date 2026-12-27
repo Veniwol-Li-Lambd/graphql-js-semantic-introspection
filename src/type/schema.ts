@@ -4,6 +4,7 @@ import { inspect } from '../jsutils/inspect.ts';
 import { instanceOf } from '../jsutils/instanceOf.ts';
 import type { Maybe } from '../jsutils/Maybe.ts';
 import type { ObjMap } from '../jsutils/ObjMap.ts';
+import type { PromiseOrValue } from '../jsutils/PromiseOrValue.ts';
 import { toObjMapWithSymbols } from '../jsutils/toObjMap.ts';
 
 import type { GraphQLError } from '../error/GraphQLError.ts';
@@ -13,6 +14,11 @@ import type {
   SchemaExtensionNode,
 } from '../language/ast.ts';
 import { OperationTypeNode } from '../language/ast.ts';
+
+import type {
+  SchemaSearchArgs,
+  SchemaSearchResult,
+} from '../utilities/searchSchema.ts';
 
 import type {
   GraphQLAbstractType,
@@ -34,7 +40,10 @@ import type { GraphQLDirective } from './directives.ts';
 import { isDirective, specifiedDirectives } from './directives.ts';
 import {
   __Schema,
+  __SearchResult,
+  DefinitionsMetaFieldDef,
   SchemaMetaFieldDef,
+  SearchMetaFieldDef,
   TypeMetaFieldDef,
   TypeNameMetaFieldDef,
 } from './introspection.ts';
@@ -99,6 +108,16 @@ export function assertSchema(schema: unknown): GraphQLSchema {
 export interface GraphQLSchemaExtensions {
   [attributeName: string | symbol]: unknown;
 }
+
+/**
+ * Finds the schema elements that match a query, most relevant first. A server
+ * can provide its own function to rank with embeddings, or to leave out what
+ * the caller may not see.
+ */
+export type GraphQLSchemaSearch = (
+  schema: GraphQLSchema,
+  args: SchemaSearchArgs,
+) => PromiseOrValue<ReadonlyArray<SchemaSearchResult>>;
 
 /** @private */
 const schemaSymbol: unique symbol = Symbol('Schema');
@@ -229,6 +248,8 @@ export class GraphQLSchema {
 
   /** Whether this schema instance skips validation checks. */
   assumeValid: boolean;
+  /** Whether the schema can be searched, or the function that searches it. */
+  experimentalSemanticIntrospection: boolean | GraphQLSchemaSearch;
   /**
    * Cached schema validation errors, if validation has already run.
    * @private
@@ -349,6 +370,9 @@ export class GraphQLSchema {
     // Used as a cache for validateSchema().
     this.__validationErrors = config.assumeValid === true ? [] : undefined;
 
+    this.experimentalSemanticIntrospection =
+      config.experimentalSemanticIntrospection ?? false;
+
     this.description = config.description;
     this.extensions = toObjMapWithSymbols(config.extensions);
     this.astNode = config.astNode;
@@ -391,6 +415,9 @@ export class GraphQLSchema {
       }
     }
     collectReferencedTypes(__Schema, allReferencedTypes);
+    if (this.experimentalSemanticIntrospection !== false) {
+      collectReferencedTypes(__SearchResult, allReferencedTypes);
+    }
 
     // Storing the resulting map for reference by the schema.
     this._typeMap = Object.create(null);
@@ -845,6 +872,16 @@ export class GraphQLSchema {
           : undefined;
       case TypeNameMetaFieldDef.name:
         return TypeNameMetaFieldDef;
+      case SearchMetaFieldDef.name:
+        return this.experimentalSemanticIntrospection !== false &&
+          this.getQueryType() === parentType
+          ? SearchMetaFieldDef
+          : undefined;
+      case DefinitionsMetaFieldDef.name:
+        return this.experimentalSemanticIntrospection !== false &&
+          this.getQueryType() === parentType
+          ? DefinitionsMetaFieldDef
+          : undefined;
     }
 
     // this function is part "hot" path inside executor and check presence
@@ -891,6 +928,7 @@ export class GraphQLSchema {
       astNode: this.astNode,
       extensionASTNodes: this.extensionASTNodes,
       assumeValid: this.assumeValid,
+      experimentalSemanticIntrospection: this.experimentalSemanticIntrospection,
     };
   }
 }
@@ -931,6 +969,14 @@ export interface GraphQLSchemaConfig extends GraphQLSchemaValidationOptions {
   astNode?: Maybe<SchemaDefinitionNode>;
   /** AST extension nodes applied to this schema element. */
   extensionASTNodes?: Maybe<ReadonlyArray<SchemaExtensionNode>>;
+  /**
+   * Adds the `__search` and `__definitions` meta fields to the query type, as
+   * proposed by the GraphQL AI Working Group. Set to true to use the built-in
+   * search, or provide a function to use another one.
+   *
+   * Default: false
+   */
+  experimentalSemanticIntrospection?: boolean | GraphQLSchemaSearch | undefined;
 }
 
 /** @internal */
@@ -941,6 +987,7 @@ export interface GraphQLSchemaNormalizedConfig extends GraphQLSchemaConfig {
   extensions: Readonly<GraphQLSchemaExtensions>;
   extensionASTNodes: ReadonlyArray<SchemaExtensionNode>;
   assumeValid: boolean;
+  experimentalSemanticIntrospection: boolean | GraphQLSchemaSearch;
 }
 
 function collectReferencedTypes(

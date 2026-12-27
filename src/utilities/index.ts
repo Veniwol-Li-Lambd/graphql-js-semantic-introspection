@@ -151,3 +151,7 @@ export {
   resolveASTSchemaCoordinate,
 } from './resolveSchemaCoordinate.ts';
 export type { ResolvedSchemaElement } from './resolveSchemaCoordinate.ts';
+
+// Searches a schema by relevance to a natural language query.
+export { searchSchema, getPathsToRoot } from './searchSchema.ts';
+export type { SchemaSearchArgs, SchemaSearchResult } from './searchSchema.ts';

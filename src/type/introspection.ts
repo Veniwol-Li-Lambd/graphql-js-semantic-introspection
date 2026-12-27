@@ -7,6 +7,9 @@ import { DirectiveLocation } from '../language/directiveLocation.ts';
 import { print } from '../language/printer.ts';
 
 import { getDefaultValueAST } from '../utilities/getDefaultValueAST.ts';
+import { resolveSchemaCoordinate } from '../utilities/resolveSchemaCoordinate.ts';
+import type { SchemaSearchResult } from '../utilities/searchSchema.ts';
+import { getPathsToRoot, searchSchema } from '../utilities/searchSchema.ts';
 
 import type {
   GraphQLEnumValue,
@@ -21,18 +24,28 @@ import {
   GraphQLList,
   GraphQLNonNull,
   GraphQLObjectType,
+  GraphQLUnionType,
   isAbstractType,
   isEnumType,
+  isEnumValue,
+  isField,
   isInputObjectType,
   isInterfaceType,
   isListType,
   isNonNullType,
   isObjectType,
   isScalarType,
+  isType,
   isUnionType,
 } from './definition.ts';
 import type { GraphQLDirective } from './directives.ts';
-import { GraphQLBoolean, GraphQLString } from './scalars.ts';
+import { isDirective } from './directives.ts';
+import {
+  GraphQLBoolean,
+  GraphQLFloat,
+  GraphQLInt,
+  GraphQLString,
+} from './scalars.ts';
 import type { GraphQLSchema } from './schema.ts';
 
 /** The introspection type describing a GraphQL schema. */
@@ -554,6 +567,105 @@ export const __TypeKind: GraphQLEnumType = new GraphQLEnumType({
 });
 
 /**
+ * The union of the schema elements which semantic introspection can describe.
+ * @category Introspection
+ */
+export const __SchemaDefinition: GraphQLUnionType = new GraphQLUnionType({
+  name: '__SchemaDefinition',
+  description:
+    'Any definition of a schema that can be identified by a schema coordinate.',
+  types: () => [__Type, __Field, __InputValue, __EnumValue, __Directive],
+  resolveType(definition) {
+    if (isType(definition)) {
+      return __Type.name;
+    }
+    if (isField(definition)) {
+      return __Field.name;
+    }
+    if (isEnumValue(definition)) {
+      return __EnumValue.name;
+    }
+    return isDirective(definition) ? __Directive.name : __InputValue.name;
+  },
+});
+
+/**
+ * The introspection type describing one result of a schema search.
+ * @category Introspection
+ */
+export const __SearchResult: GraphQLObjectType = new GraphQLObjectType({
+  name: '__SearchResult',
+  description: 'A schema definition that matches a search of the schema.',
+  fields: () =>
+    ({
+      coordinate: {
+        description:
+          'The schema coordinate of the matched definition, such as `Query.user`.',
+        type: new GraphQLNonNull(GraphQLString),
+        resolve: (result) => result.coordinate,
+      },
+      definition: {
+        description: 'The matched definition.',
+        type: new GraphQLNonNull(__SchemaDefinition),
+        resolve: (result, _args, _context, { schema }) =>
+          getSchemaDefinition(schema, result.coordinate),
+      },
+      pathsToRoot: {
+        description:
+          'Paths of schema coordinates that lead from a root field to the matched definition. The list is not exhaustive.',
+        type: new GraphQLNonNull(
+          new GraphQLList(
+            new GraphQLNonNull(
+              new GraphQLList(new GraphQLNonNull(GraphQLString)),
+            ),
+          ),
+        ),
+        resolve: (result, _args, _context, { schema }) =>
+          getPathsToRoot(schema, result.coordinate),
+      },
+      score: {
+        description:
+          'How relevant the match is, where 1.0 is the highest relevance.',
+        type: GraphQLFloat,
+        resolve: (result) => result.score,
+      },
+      cursor: {
+        description:
+          'Pass this value as the `after` argument of `__search` to get the results that follow this one.',
+        type: new GraphQLNonNull(GraphQLString),
+        resolve: (result) => result.cursor,
+      },
+    }) as GraphQLFieldConfigMap<SchemaSearchResult, unknown>,
+});
+
+function getSchemaDefinition(
+  schema: GraphQLSchema,
+  coordinate: string,
+): unknown {
+  const element = resolveSchemaCoordinate(schema, coordinate);
+  switch (element?.kind) {
+    case 'NamedType':
+      return element.type;
+    case 'Field':
+      return element.field;
+    case 'InputField':
+      return element.inputField;
+    case 'EnumValue':
+      return element.enumValue;
+    case 'FieldArgument':
+      return element.fieldArgument;
+    case 'Directive':
+      return element.directive;
+    case 'DirectiveArgument':
+      return element.directiveArgument;
+    case undefined:
+      throw new Error(
+        `Schema coordinate ${inspect(coordinate)} does not exist in the schema.`,
+      );
+  }
+}
+
+/**
  * Note that these are GraphQLField and not GraphQLFieldConfig,
  * so the format for args is different.
  */
@@ -581,6 +693,69 @@ export const TypeNameMetaFieldDef: GraphQLField<unknown, unknown> =
     resolve: (_source, _args, _context, { parentType }) => parentType.name,
   });
 
+/**
+ * The `__search` meta field definition used by semantic introspection. It is
+ * part of a schema only when `experimentalSemanticIntrospection` is enabled.
+ */
+export const SearchMetaFieldDef: GraphQLField<unknown, unknown> =
+  new GraphQLField<unknown, unknown>(undefined, '__search', {
+    type: new GraphQLNonNull(
+      new GraphQLList(new GraphQLNonNull(__SearchResult)),
+    ),
+    description:
+      'Search the schema for definitions that match a description in natural language. The most relevant results come first.',
+    args: {
+      query: {
+        description: 'Natural language query or search term.',
+        type: new GraphQLNonNull(GraphQLString),
+      },
+      first: {
+        description: 'Maximum number of results to return.',
+        type: new GraphQLNonNull(GraphQLInt),
+        default: { value: 10 },
+      },
+      after: {
+        description: 'The cursor of the result after which to continue.',
+        type: GraphQLString,
+      },
+      minScore: {
+        description: 'Minimum score required for a result to be included.',
+        type: GraphQLFloat,
+      },
+    },
+    resolve(_source, args, _context, { schema }) {
+      const search = schema.experimentalSemanticIntrospection;
+      return typeof search === 'function'
+        ? search(schema, args)
+        : searchSchema(schema, args);
+    },
+  });
+
+/**
+ * The `__definitions` meta field definition used by semantic introspection. It
+ * is part of a schema only when `experimentalSemanticIntrospection` is enabled.
+ */
+export const DefinitionsMetaFieldDef: GraphQLField<unknown, unknown> =
+  new GraphQLField<unknown, unknown>(undefined, '__definitions', {
+    type: new GraphQLNonNull(
+      new GraphQLList(new GraphQLNonNull(__SchemaDefinition)),
+    ),
+    description:
+      'Look up definitions by their schema coordinates. The definitions are in the order of the coordinates.',
+    args: {
+      coordinates: {
+        description: 'The schema coordinates to look up.',
+        type: new GraphQLNonNull(
+          new GraphQLList(new GraphQLNonNull(GraphQLString)),
+        ),
+      },
+    },
+    resolve: (_source, { coordinates }, _context, { schema }) =>
+      coordinates.map((coordinate: string) =>
+        getSchemaDefinition(schema, coordinate),
+      ),
+  });
+
 /** All introspection types defined by the GraphQL specification. */
 export const introspectionTypes: ReadonlyArray<GraphQLNamedType> =
   Object.freeze([
@@ -593,6 +768,10 @@ export const introspectionTypes: ReadonlyArray<GraphQLNamedType> =
     __EnumValue,
     __TypeKind,
   ]);
+
+/** Introspection types added by the experimental semantic introspection. */
+export const semanticIntrospectionTypes: ReadonlyArray<GraphQLNamedType> =
+  Object.freeze([__SearchResult, __SchemaDefinition]);
 
 /**
  * Returns true when the type is one of the built-in introspection types.
@@ -607,5 +786,8 @@ export const introspectionTypes: ReadonlyArray<GraphQLNamedType> =
  * ```
  */
 export function isIntrospectionType(type: GraphQLNamedType): boolean {
-  return introspectionTypes.some(({ name }) => type.name === name);
+  return (
+    introspectionTypes.some(({ name }) => type.name === name) ||
+    semanticIntrospectionTypes.some(({ name }) => type.name === name)
+  );
 }

@@ -15,7 +15,11 @@ export {
   // GraphQL Schema definition
   GraphQLSchema,
 } from './schema.ts';
-export type { GraphQLSchemaConfig, GraphQLSchemaExtensions } from './schema.ts';
+export type {
+  GraphQLSchemaConfig,
+  GraphQLSchemaExtensions,
+  GraphQLSchemaSearch,
+} from './schema.ts';
 
 export type {
   GraphQLField,
@@ -190,6 +194,7 @@ export {
   isIntrospectionType,
   // GraphQL Types for introspection.
   introspectionTypes,
+  semanticIntrospectionTypes,
   __Schema,
   __Directive,
   __DirectiveLocation,
@@ -198,12 +203,16 @@ export {
   __InputValue,
   __EnumValue,
   __TypeKind,
+  __SearchResult,
+  __SchemaDefinition,
   // "Enum" of Type Kinds
   TypeKind,
   // Meta-field definitions.
   SchemaMetaFieldDef,
   TypeMetaFieldDef,
   TypeNameMetaFieldDef,
+  SearchMetaFieldDef,
+  DefinitionsMetaFieldDef,
 } from './introspection.ts';
 
 // Validate GraphQL schema.
